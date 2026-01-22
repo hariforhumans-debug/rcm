@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Universal Offline Opener</title>
+    <style>
+        body {
+            margin: 0;
+            background: #0a0a0a;
+            color: #eee;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+        }
+
+        /* Status Indicator */
+        .status-header {
+            margin: 20px 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+        }
+        .dot { width: 12px; height: 12px; border-radius: 50%; transition: 0.3s; }
+        .online-dot { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+        .offline-dot { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+
+        /* Search Bar Wrapper */
+        .search-container {
+            display: flex;
+            background: #fff;
+            width: 90%;
+            max-width: 500px;
+            height: 55px;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 2px solid #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        .url-prefix {
+            background: #e5e5e5;
+            color: #555;
+            padding: 0 15px;
+            display: flex;
+            align-items: center;
+            font-weight: bold;
+            font-size: 14px;
+        }
+
+        .url-input {
+            flex: 1;
+            border: none;
+            outline: none;
+            padding: 0 15px;
+            font-size: 16px;
+            color: #000;
+        }
+
+        .action-btn {
+            width: 60px;
+            border: none;
+            background: #fff;
+            cursor: pointer;
+            font-size: 18px;
+            border-left: 1px solid #ddd;
+            position: relative;
+            transition: 0.2s;
+        }
+
+        .action-btn:hover { background: #f4f4f4; }
+
+        .go-btn {
+            background: #2563eb;
+            color: white;
+            font-weight: bold;
+            width: 70px;
+            border: none;
+            cursor: pointer;
+        }
+        .go-btn:hover { background: #1d4ed8; }
+
+        /* Frame Area */
+        #site-wrapper {
+            margin-top: 25px;
+            width: 95%;
+            flex-grow: 1;
+            margin-bottom: 20px;
+            background: #fff;
+            border-radius: 15px;
+            overflow: hidden;
+            border: 3px solid #333;
+            display: none;
+        }
+
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        /* Tooltip */
+        .tooltip {
+            position: absolute;
+            top: -35px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #333;
+            color: #fff;
+            font-size: 11px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .action-btn:hover .tooltip { opacity: 1; }
+    </style>
+</head>
+<body>
+
+    <div class="status-header">
+        <div id="statusDot" class="dot online-dot"></div>
+        <span id="statusLabel">System Online</span>
+    </div>
+
+    <div class="search-container">
+        <div class="url-prefix">https://</div>
+        <input type="text" id="urlField" class="url-input" placeholder="wikipedia.org">
+        
+        <button class="action-btn" onclick="copyToClipboard()">
+            🔗
+            <span class="tooltip" id="copyTip">COPY</span>
+        </button>
+
+        <button class="go-btn" onclick="launchSite()">GO</button>
+    </div>
+
+    <div id="site-wrapper">
+        <iframe id="main-frame" src=""></iframe>
+    </div>
+
+    <script>
+        // --- OFFLINE SERVICE WORKER (One-File Integration) ---
+        const swCode = `
+            const CACHE_NAME = 'offline-cache-v1';
+            self.addEventListener('fetch', (event) => {
+                event.respondWith(
+                    caches.match(event.request).then((res) => {
+                        return res || fetch(event.request).then((networkRes) => {
+                            return caches.open(CACHE_NAME).then((cache) => {
+                                cache.put(event.request, networkRes.clone());
+                                return networkRes;
+                            });
+                        });
+                    }).catch(() => {
+                        return new Response("<h1>Offline: Content not cached yet.</h1>", {
+                            headers: {'Content-Type': 'text/html'}
+                        });
+                    })
+                );
+            });
+        `;
+
+        const blob = new Blob([swCode], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(blob);
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register(swUrl).then(() => {
+                console.log("Offline engine active.");
+            });
+        }
+
+        // --- UI LOGIC ---
+        const input = document.getElementById('urlField');
+        const frame = document.getElementById('main-frame');
+        const wrapper = document.getElementById('site-wrapper');
+        const dot = document.getElementById('statusDot');
+        const label = document.getElementById('statusLabel');
+
+        function updateOnlineStatus() {
+            if (navigator.onLine) {
+                dot.className = "dot online-dot";
+                label.innerText = "System Online";
+            } else {
+                dot.className = "dot offline-dot";
+                label.innerText = "Offline Mode (Using Cache)";
+            }
+        }
+
+        window.addEventListener('online', updateOnlineStatus);
+        window.addEventListener('offline', updateOnlineStatus);
+
+        function launchSite() {
+            let url = input.value.trim();
+            if (!url) return;
+            if (!url.startsWith('http')) url = 'https://' + url;
+            
+            wrapper.style.display = "block";
+            frame.src = url;
+        }
+
+        function copyToClipboard() {
+            let url = input.value;
+            if (!url.startsWith('http')) url = 'https://' + url;
+            navigator.clipboard.writeText(url);
+            const tip = document.getElementById('copyTip');
+            tip.innerText = "COPIED!";
+            setTimeout(() => tip.innerText = "COPY", 2000);
+        }
+    </script>
+</body>
+</html>
